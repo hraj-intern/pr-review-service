@@ -1,0 +1,87 @@
+name: AI PR Review Agent
+description: >
+  Multi-agent PR review (Google ADK + GitHub MCP). Proposes findings in one PR comment; humans
+  publish/dismiss/override with /ai-review commands. Never runs PR code; never approves.
+inputs:
+  mode:
+    description: "review = review the PR (pull_request_target); command = handle an /ai-review comment (issue_comment)"
+    required: true
+  pr-number:
+    description: PR number (review mode)
+    required: false
+  github-token:
+    description: Token for GitHub MCP + statuses (use the workflow GITHUB_TOKEN)
+    required: true
+  biome-version:
+    description: Biome version to install for JS/TS linting ("auto" = from the repo's package.json, "none" = skip)
+    required: false
+    default: auto
+  python-version:
+    required: false
+    default: "3.12"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+        # no `cache: pip` here: setup-python only accepts dependency files inside the caller's
+        # workspace, and ours live in the action directory (failed on the first real run)
+
+    - name: Cache pip downloads
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/pip
+        key: ai-review-pip-${{ runner.os }}-py${{ inputs.python-version }}-${{ github.action_ref }}
+        restore-keys: ai-review-pip-${{ runner.os }}-py${{ inputs.python-version }}-
+
+    - name: Install agent
+      shell: bash
+      run: pip install -q "$GITHUB_ACTION_PATH"
+
+    - name: Pre-pull GitHub MCP server
+      shell: bash
+      run: |
+        image=$(sed -n 's/^MCP_IMAGE = "\([^"]*\)".*/\1/p' "$GITHUB_ACTION_PATH/src/latest_ai_development/config/__init__.py")
+        test -n "$image" || { echo "MCP_IMAGE not found in config.py"; exit 1; }
+        docker pull -q "$image"
+
+    - name: Install Biome (JS/TS linting)
+      if: inputs.biome-version != 'none'
+      shell: bash
+      env:
+        WANTED: ${{ inputs.biome-version }}
+      run: |
+        # only when the repo actually uses Biome; version from its package.json (base branch checkout)
+        if [ ! -f biome.json ] && [ ! -f biome.jsonc ]; then echo "no Biome config; skipping"; exit 0; fi
+        if [ "$WANTED" = "auto" ]; then
+          WANTED=$(node -e "const p=require('./package.json');const d={...p.dependencies,...p.devDependencies};console.log((d['@biomejs/biome']||'').replace(/^[^0-9]*/,''))" 2>/dev/null || true)
+        fi
+        npm install -g --no-audit --no-fund "@biomejs/biome@${WANTED:-2}" >/dev/null
+        echo "AI_REVIEW_BIOME=$(command -v biome)" >> "$GITHUB_ENV"
+        biome --version
+
+    - name: Restore LLM response cache
+      uses: actions/cache@v4
+      with:
+        path: .ai-review-cache
+        key: ai-review-${{ inputs.pr-number || github.event.issue.number }}-${{ github.run_id }}
+        restore-keys: ai-review-${{ inputs.pr-number || github.event.issue.number }}-
+
+    - name: Run
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        PYTHONPATH: ${{ github.action_path }}/src
+        AI_REVIEW_CACHE_DIR: .ai-review-cache
+        AI_REVIEW_OUT: ${{ runner.temp }}/ai-review
+        AI_REVIEW_BOT_LOGIN: github-actions[bot]
+        MODE: ${{ inputs.mode }}
+        PR: ${{ inputs.pr-number }}
+      run: |
+        # cwd stays the BASE-branch checkout so ruff/Biome pick up the repo's own config
+        if [ "$MODE" = "review" ]; then
+          python -m latest_ai_development review --pr "$PR" --post
+        else
+          python -m latest_ai_development command
+        fi

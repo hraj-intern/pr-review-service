@@ -1,0 +1,78 @@
+[project]
+name = "latest-ai-development"
+version = "0.2.0"
+description = "Multi-agent PR review service (Google ADK + GitHub MCP)"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+
+# Pinned: ADK and GitHub MCP APIs change between versions (tool names, BaseAgent internals).
+dependencies = [
+  "google-adk==2.16.0",
+  "mcp==2.3.0",
+  "litellm==1.113.1",
+  "httpx==0.29.0",
+  "Jinja2==3.1.6",
+  "PyYAML==6.0.4",
+  "pydantic==2.14.4",
+  "pydantic-settings>=2.7.1",
+  "python-dotenv==1.2.4",
+  "ruff==0.17.7",            # used at runtime as the Python linter adapter
+
+  "fastapi>=0.115.8",
+  "uvicorn>=0.34.0",
+
+  # secret backends (CLOUD_PROVIDER=AWS|AZURE)
+  "boto3>=1.37.0",
+  "azure-identity>=1.25.1",
+  "azure-keyvault-secrets>=4.10.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest==9.2.0",
+  "pytest-asyncio==1.5.0",
+  "pytest-cov>=6.0.0",
+  "mypy>=1.15.0",
+  "types-PyYAML>=6.0.12",
+]
+
+[project.scripts]
+latest_ai_development = "latest_ai_development.main:run"
+test = "latest_ai_development.main:test"
+run_with_trigger = "latest_ai_development.main:run_with_trigger"
+pr_review = "latest_ai_development.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/latest_ai_development"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I", "UP", "SIM", "BLE"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["B", "SIM", "E501"]
+# regex rule tables read better unwrapped
+"src/latest_ai_development/analyzers/{patterns,risk,secrets}.py" = ["E501"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# Jenkinsfile.ci's Sonar stage reads these two reports from the workspace root
+addopts = "--cov=latest_ai_development --cov-report=xml:coverage.xml --junitxml=testreport.xml -p no:cacheprovider"
+
+[tool.coverage.run]
+relative_files = true
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+strict = false

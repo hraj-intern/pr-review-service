@@ -1,0 +1,45 @@
+# AI PR review: proposes findings in one PR comment and sets the `ai-review/gate` commit status
+# (fails only on verified/code-detected Critical issues; maintainers can override).
+#
+# Security: `pull_request_target` gives this job secrets + a write token even for fork PRs, so it
+# must NEVER check out or run PR code. It checks out the BASE branch only (the default for this
+# event); the agent reads the PR diff through the GitHub API/MCP and lints file *contents*.
+name: AI Review
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write        # the proposal is a PR conversation comment
+  statuses: write      # ai-review/gate
+  checks: read         # CI results (check runs)
+  actions: read        # CI coverage artifacts + failed job logs
+
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true         # a new push supersedes the running review
+
+jobs:
+  review:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GEMINI_KEY_1: ${{ secrets.GEMINI_KEY_1 }}
+      GEMINI_KEY_2: ${{ secrets.GEMINI_KEY_2 }}
+      GEMINI_KEY_3: ${{ secrets.GEMINI_KEY_3 }}
+      GROQ_KEY_1: ${{ secrets.GROQ_KEY_1 }}
+      GROQ_KEY_2: ${{ secrets.GROQ_KEY_2 }}
+      GROQ_KEY_3: ${{ secrets.GROQ_KEY_3 }}
+    steps:
+      - uses: actions/checkout@v4          # BASE branch, not the PR head
+        with:
+          persist-credentials: false
+      - uses: hraj-intern/pr-review-service@v0.2.0
+        with:
+          mode: review
+          pr-number: ${{ github.event.pull_request.number }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,45 @@
+# Handles /ai-review commands in PR comments: publish | dismiss | explain | rerun | override | help.
+# Runs the workflow from the DEFAULT branch (issue_comment), so a PR cannot change this file to
+# grant itself permissions. Permission checks per command happen inside the agent.
+name: AI Review commands
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  statuses: write
+  checks: read
+  actions: read
+
+concurrency:
+  group: ai-review-command-${{ github.event.issue.number }}
+  cancel-in-progress: false        # queue commands; never drop one
+
+jobs:
+  command:
+    # only PR comments that contain a command, never from bots (no loops)
+    if: >-
+      github.event.issue.pull_request &&
+      contains(github.event.comment.body, '/ai-review') &&
+      github.event.comment.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GEMINI_KEY_1: ${{ secrets.GEMINI_KEY_1 }}
+      GEMINI_KEY_2: ${{ secrets.GEMINI_KEY_2 }}
+      GEMINI_KEY_3: ${{ secrets.GEMINI_KEY_3 }}
+      GROQ_KEY_1: ${{ secrets.GROQ_KEY_1 }}
+      GROQ_KEY_2: ${{ secrets.GROQ_KEY_2 }}
+      GROQ_KEY_3: ${{ secrets.GROQ_KEY_3 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: hraj-intern/pr-review-service@v0.2.0
+        with:
+          mode: command
+          github-token: ${{ secrets.GITHUB_TOKEN }}

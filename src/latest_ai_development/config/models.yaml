@@ -1,0 +1,53 @@
+# Model providers and per-agent routing for the review pipeline.
+#
+# Default: a pool of free-tier keys (GEMINI_KEY_1..n, GROQ_KEY_1..n, or their *_SECRET names),
+# paced per key and failing over across keys/providers.
+# PROVIDER=LITELLM: every agent goes through the company AI gateway instead. Generation settings
+# are gateway-managed there, so no token limits / sampling / reasoning params are forwarded.
+
+default_provider: pool
+
+providers:
+  gemini:
+    key_prefix: GEMINI_KEY_        # GEMINI_KEY_1, GEMINI_KEY_2, ...
+    models: [gemini/gemini-3.5-flash]
+    rpm: 5                         # per key; override with AI_REVIEW_GEMINI_RPM
+    timeout: 100
+    max_tokens: 8192               # includes reasoning tokens (thinking model)
+    extra: {reasoning_effort: low}
+
+  groq:
+    key_prefix: GROQ_KEY_
+    models: [groq/openai/gpt-oss-120b, groq/qwen/qwen3.8-27b]
+    rpm: 20                        # override with AI_REVIEW_GROQ_RPM
+    timeout: 90
+    max_tokens: 8192
+    extra: {reasoning_effort: low}
+
+  litellm:
+    # gateway model alias(es); config_name/auth come from the coding payload, copied unchanged
+    models: [us.amazon.nova-2-lite-v1:0]
+    api_base: https://ai-gateway.devtools.ibdp.calibo.com
+    auth: LITELLM_API_KEY_SECRET   # env var holding the secret-store secret NAME
+    rpm: 60
+    timeout: 120
+
+# agent -> provider preference (pool mode). Gemini for reasoning-heavy roles, Groq for the rest.
+routing:
+  triage: [groq, gemini]
+  correctness: [gemini, groq]
+  security: [gemini, groq]
+  maintainability: [groq, gemini]
+  test_gap: [groq, gemini]
+  verify: [gemini, groq]
+  explain: [groq, gemini]
+
+# key rotation start per agent: agents that run in parallel start on different keys
+role_offset:
+  correctness: 0
+  security: 1
+  verify: 2
+  maintainability: 0
+  test_gap: 1
+  triage: 2
+  explain: 1

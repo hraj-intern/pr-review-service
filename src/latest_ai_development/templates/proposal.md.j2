@@ -1,0 +1,158 @@
+{{ hidden_state }}
+## 🤖 AI Review — proposed review{{ " (code-only)" if code_only else "" }}
+
+<sub>{{ mode_label }}</sub>
+
+{% if skip %}
+> Review skipped: **{{ skip|e_md }}**
+
+{% else %}
+| Quality score | Merge readiness | Gate | Findings |
+|---|---|---|---|
+| **{{ result.score }}/100** | {{ result.verdict }} | {{ "🔴 blocking" if result.gate == "failure" else "🟢 not blocking" }} | {{ counts.Critical }} critical · {{ counts.High }} high · {{ counts.Medium }} medium · {{ counts.Low }} low |
+
+{% if summary %}
+### Summary
+{{ summary|e_md }}
+
+{% if triage.get("concerns") %}
+**Areas of concern:** {{ triage.get("concerns")|map("e_md")|join("; ") }}
+{% endif %}
+
+{% endif %}
+{% if components.modules or components.apis or components.dependencies or components.infra or triage.get("components") %}
+<details open><summary><b>Affected components</b></summary>
+
+{% if triage.get("components") %}
+| Component | Kind | Change |
+|---|---|---|
+{% for c in triage.get("components") %}
+| {{ c.name|e_md|replace("|", "\|") }} | {{ c.kind }} | {{ c.change|e_md|replace("|", "\|") }} |
+{% endfor %}
+
+{% elif triage.get("impact") %}
+{% for i in triage.get("impact") %}
+- {{ i|e_md }}
+{% endfor %}
+
+{% endif %}
+{% if components.apis %}
+**API endpoints added/changed:** {% for a in components.apis %}`{{ a.method }} {{ a.path|e_code }}`{{ ", " if not loop.last else "" }}{% endfor %}  
+{% endif %}
+{% if components.dependencies %}
+**Dependencies:** {% for d in components.dependencies %}`{{ d.name|e_code }}@{{ d.version|e_code }}`{{ ", " if not loop.last else "" }}{% endfor %}  
+{% endif %}
+{% if components.new_imports %}
+**External packages used by new code:** {% for p in components.new_imports %}`{{ p|e_code }}`{{ ", " if not loop.last else "" }}{% endfor %}  
+{% endif %}
+{% if components.infra %}
+**Config / infra:** {% for i in components.infra %}{{ i.kind }} (`{{ i.file|e_code }}`){{ ", " if not loop.last else "" }}{% endfor %}  
+{% endif %}
+**Modules:** {% for m in components.modules %}`{{ m.name|e_code }}` (+{{ m.additions }}/-{{ m.deletions }}){{ ", " if not loop.last else "" }}{% endfor %}
+
+</details>
+
+{% endif %}
+**Files reviewed:** {{ reviewed|length }}{{ (" · skipped: %d" % skipped|length) if skipped else "" }} · changed lines: {{ result.changed_lines }} · commits: {{ commits|length }}{{ (" · existing review threads: %d open, %d resolved" % (discussion.open, discussion.resolved)) if (discussion.open or discussion.resolved) else "" }}  
+**Tests & CI:** {{ ("CI %s (%s)" % (ci.status, ci.configured|e_md)) if ci.configured else "CI not configured" }} · {{ ("diff coverage **%s%%** (%d/%d lines)" % (coverage.percent, coverage.covered_lines, coverage.changed_lines)) if coverage.percent is not none else coverage.note }}{{ (" " ~ ci.note|e_md) if ci.note and "not readable" in ci.note else "" }}  
+{% if lint_notes %}
+**Linters:** {{ lint_notes|map("e_md")|join(" · ") }}
+{% endif %}
+
+{% for cat, items in by_cat %}
+### {{ cat_titles[cat] }} ({{ items|length }})
+
+{% for f in items %}
+- [ ] **{{ f.id }}** `{{ f.sev }}` {{ f.title|e_md }} — `{{ (f.path or "PR")|e_code }}{{ (":%d" % f.line) if f.line else "" }}`{{ " · _detected by code_" if f.src == "code" else (" · _AI, verified_" if f.verified else " · _AI_") }}
+  <details><summary>details</summary>
+
+{% if f.evidence %}
+  Evidence: `{{ f.evidence|e_code }}`<br>
+{% endif %}
+{% if f.impact %}
+  Impact: {{ f.impact|e_md }}<br>
+{% endif %}
+  Fix: {{ f.fix|e_md }}
+{% if f.example %}
+
+  ```
+{{ f.example|e_block }}
+  ```
+{% endif %}
+  </details>
+
+{% endfor %}
+{% else %}
+No issues found. ✅
+
+{% endfor %}
+{% if ci.failed_jobs %}
+### CI failures
+
+{% for j in ci.failed_jobs %}
+- `{{ j.run|e_code }} / {{ j.name|e_code }}` failed
+{% endfor %}
+
+{% endif %}
+{% if suppressed_count %}
+_{{ suppressed_count }} lower-priority or previously dismissed finding(s) hidden._
+
+{% endif %}
+<details><summary>Files</summary>
+
+{% for f in reviewed %}
+- `{{ f.path|e_code }}` (+{{ f.additions }}/-{{ f.deletions }}){{ (" · " ~ f.risk_tags|join(", ")) if f.risk_tags else "" }}
+{% endfor %}
+{% for f in skipped %}
+- ~~`{{ f.path|e_code }}`~~ — {{ f.ignored_reason }}
+{% endfor %}
+
+</details>
+
+{% if commits %}
+<details><summary>Commits ({{ commits|length }})</summary>
+
+{% for c in commits[:30] %}
+- `{{ c.sha[:7] }}` {{ c.message|e_md }}
+{% endfor %}
+
+</details>
+
+{% endif %}
+{% if reviewer_rows %}
+<details><summary>Reviewers{{ (" · %d LLM call(s), %s tokens · est. cost %s" % (usage.calls, "{:,}".format(usage.total_tokens), usage.get("cost_usd")|cost)) if usage else "" }}</summary>
+
+{% for name, text in reviewer_rows %}
+- {{ name }}: {{ text }}
+{% endfor %}
+{% if usage %}
+
+<sub>Estimated cost uses list prices from LiteLLM's price table for the models actually called; on free-tier keys the real cost is $0.{{ " Some models had no known price." if not usage.get("priced", true) else "" }}</sub>
+{% endif %}
+
+</details>
+
+{% endif %}
+{% if trace %}
+<details><summary>Agent trace ({{ trace|length }} agents · {{ "%.1f"|format(trace[-1].start_s + trace[-1].dur_s) }}s)</summary>
+
+| # | Agent | Type | Start | Duration | Status | Model | Tokens | Est. cost |
+|---|---|---|---|---|---|---|---|---|
+{% for t in trace %}
+| {{ loop.index }} | `{{ t.agent }}` | {{ t.kind }} | +{{ t.start_s }}s | {{ t.dur_s }}s | {{ t.status }}{{ (" (" ~ t.note|e_md ~ ")") if t.note else "" }}{{ (" · %d failover(s)" % t.failovers) if t.failovers else "" }} | {{ t.models or "—" }} | {{ "{:,}".format(t.tokens) if t.tokens else "—" }} | {{ (t.cost|cost) if t.kind == "AI" and t.tokens else "—" }} |
+{% endfor %}
+
+<sub>The four reviewers run in parallel (same start offset). Full span-level trace incl. every GitHub MCP call: `adk web` → Trace tab.</sub>
+
+</details>
+
+{% endif %}
+<details><summary>How to respond</summary>
+
+Tick the findings you agree with, then comment:
+`/ai-review publish` (ticked) · `/ai-review publish all` · `/ai-review dismiss F3 <reason>` · `/ai-review explain F3` · `/ai-review rerun` · `/ai-review override <reason>` (maintainers; unblocks the gate)
+
+</details>
+
+{% endif %}
+<sub>Reviewed commit `{{ head_sha[:7] }}` · nothing is posted inline or blocks merge without a human decision (except verified critical issues, which maintainers can override).</sub>
