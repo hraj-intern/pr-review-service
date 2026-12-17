@@ -1,13 +1,16 @@
 # AI PR review: proposes findings in one PR comment and sets the `ai-review/gate` commit status
 # (fails only on verified/code-detected Critical issues; maintainers can override).
 #
-# Security: `pull_request_target` gives this job secrets + a write token even for fork PRs, so it
-# must NEVER check out or run PR code. It checks out the BASE branch only (the default for this
-# event); the agent reads the PR diff through the GitHub API/MCP and lints file *contents*.
+# Trigger: `pull_request` (GitHub blocks `pull_request_target` on public repos by default).
+# Security:
+#  - The checkout is pinned to the PR's BASE commit, so linters use the base branch's config and the
+#    PR cannot change the rules that judge it. PR code is only read through the GitHub API, never run.
+#  - Fork PRs are skipped: GitHub gives them no secrets and a read-only token, so the bot could
+#    neither call the models nor comment. Same-repo PRs (collaborators) are reviewed.
 name: AI Review
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
@@ -24,7 +27,9 @@ concurrency:
 
 jobs:
   review:
-    if: github.event.pull_request.draft == false
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -35,8 +40,9 @@ jobs:
       GROQ_KEY_2: ${{ secrets.GROQ_KEY_2 }}
       GROQ_KEY_3: ${{ secrets.GROQ_KEY_3 }}
     steps:
-      - uses: actions/checkout@v4          # BASE branch, not the PR head
+      - uses: actions/checkout@v4          # BASE commit, not the PR head / merge commit
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
       - uses: hraj-intern/pr-review-service@v0.2.0
         with:
